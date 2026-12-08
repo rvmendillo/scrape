@@ -412,6 +412,33 @@ test('picking: touch outlines the element under the finger', async () => {
   await browserContext.close();
 });
 
+test('filters: number, date, attr, regex, replace, case, count, default, max, url', async () => {
+  const page = await open('<p>x</p>');
+  const html = `<div class="r" data-id="A-7">
+      <span class="p">₱1,240.50</span><span class="eu">1.234,56 €</span><span class="k">1,234</span><span class="d">12,5</span>
+      <time datetime="2026-03-04T10:00:00Z">4 March</time><span class="t">March 5th, 2026</span>
+      <h2>Order #4521 shipped</h2><i>a</i><i>b</i><i>c</i><span class="rel">/x/y</span></div>`;
+  const f = (name, selector, extra) => field(name, selector, 'text', extra);
+  const result = await extractHTML(page, html, 'https://a.example/list/', { rowSelector: '.r', fields: [
+    f('P', '.p | number'), f('EU', '.eu | number'), f('K', '.k | number'), f('D', '.d | number'),
+    f('Time', 'time | date'), f('Text date', '.t | date'), f('Id', ':scope | attr:data-id | regex:-(\\d+)'),
+    f('Order', 'h2 | regex:#(\\d+)'), f('Shout', 'h2 | replace:\\s*#\\d+\\s*=> | upper'), f('N', 'i | count'),
+    f('Missing', '.none | default:n/a'), f('Short', 'h2 | max:5'), f('Abs', '.rel | url'), f('All', 'i | upper', { multiple: true })] });
+  assert.deepEqual(result.rows[0], ['1240.5', '1234.56', '1234', '12.5', '2026-03-04', '2026-03-05', '7', '4521', 'ORDERSHIPPED', '3', 'n/a', 'Order', 'https://a.example/x/y', 'A | B | C']);
+  await page.close();
+});
+
+test('filters: bad names and patterns give clear errors; old selectors unchanged', async () => {
+  const page = await open('<p lang="en-US">x</p>');
+  const errors = await run(page, () => ['p | bogus', 'p | regex:(', 'p | attr'].map(selector => {
+    try { ReyScrape.extract({ fields: [{ name: 'C', selector, kind: 'text' }] }); return 'ok'; } catch (e) { return e.message.slice(0, 22); }
+  }));
+  assert.deepEqual(errors, ['Unknown filter “bogus”', 'Invalid pattern in “C”', 'The attr filter in “C”']);
+  assert.deepEqual((await run(page, () => ReyScrape.extract({ fields: [{ name: 'C', selector: '[lang|="en"]', kind: 'text' }] }))).rows, [['x']]);
+  assert.equal((await run(page, () => ReyScrape.inspect({ rowSelector: 'body', fields: [{ name: 'C', selector: 'p | upper' }] }))).fields[0].matched, 1);
+  await page.close();
+});
+
 // ---- Cases found on real pages ---------------------------------------------------
 
 test('table(): two-level headers, rowspan, footnote markers, title link column', async () => {

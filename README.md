@@ -47,6 +47,31 @@ key of 3.2, so the 3.2 binary runs it unchanged and saved recipes keep working.
   same page and disabled links are refused, so crawls cannot loop. A custom
   next-page selector is used as given, without guessing.
 
+**Column filters** (type them after the selector in the column's selector box)
+
+| Filter | Example | Result |
+|---|---|---|
+| `number` | `.price \| number` | `₱1,240.50` → `1240.5`, `1.234,56 €` → `1234.56` |
+| `date` | `time \| date` | ISO date from `datetime` or text (`March 5th, 2026` → `2026-03-05`) |
+| `attr:name` | `a \| attr:data-id` | any attribute value |
+| `regex:pattern` | `h2 \| regex:#(\d+)` | first capture group (or whole match) |
+| `replace:pattern=>text` | `h2 \| replace:\s+#\d+=>` | regex replace |
+| `lower`, `upper`, `trim` | `.code \| upper` | change case |
+| `count` | `li.review \| count` | number of matches in the row |
+| `default:text` | `.badge \| default:none` | value when empty |
+| `max:n` | `.summary \| max:140` | first n characters |
+| `url` | `.path \| url` | absolute http(s) URL |
+
+Filters chain left to right. They are split off only at ` | ` with spaces on
+both sides, which CSS never needs, so existing selectors read as before.
+
+**Bot checks:** a page that is a CAPTCHA or bot check (Cloudflare, reCAPTCHA,
+hCaptcha, Google, DuckDuckGo, Brave) raises a clear error instead of returning
+no rows. ReyScrape does not try to get past it.
+
+**Picking:** touch shows the outline under your finger; schema.org items
+(`itemscope`/`itemtype`) rank first in auto detect.
+
 **Unchanged on purpose:** the visual picker and `publicProfile()` privacy
 allowlist (no contact details, location, family or sensitive attributes).
 
@@ -56,7 +81,7 @@ allowlist (no contact details, location, family or sensitive attributes).
 npm test
 ```
 
-Runs 32 tests in headless Chromium via Playwright: the native API contract,
+Runs 34 tests in headless Chromium via Playwright: the native API contract,
 the bundled samples, 3.2 recipe compatibility (rows run through both engines),
 inert parsing, images, links, pagination and multi-page crawls, tables,
 detection on noisy pages, the visual picker, validation messages, limits and

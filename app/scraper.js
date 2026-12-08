@@ -466,6 +466,96 @@
     return /unusual traffic|verify (?:you are|you're) (?:a )?human|are you a robot|checking your browser|just a moment\.\.\.|access denied|attention required|having trouble accessing google|sliderchallenge|captcha_id|"location":"\/captcha\//.test(sample);
   }
 
+  // ---- Field filters ---------------------------------------------------------
+  // A column's selector may end in filters: ".price | number",
+  // "time | date", "a | attr:data-id", ".title | regex:#(\\d+)", "li | count".
+  // A filter is split off only at " | " (spaces on both sides), which CSS
+  // never needs, so every 3.2 selector reads exactly as before.
+
+  const FILTERS = ['attr', 'regex', 'replace', 'number', 'date', 'lower', 'upper', 'count', 'default', 'max', 'url', 'trim'];
+  function parseField(field) {
+    const [css, ...steps] = String(field.selector ?? '').split(/\s+\|\s+/);
+    const filters = steps.map(step => {
+      const match = /^([a-z]+)(?::([\s\S]*))?$/.exec(step.trim());
+      if (!match || !FILTERS.includes(match[1])) throw new Error('Unknown filter “' + step.trim() + '” in “' + field.name + '”. Use: ' + FILTERS.join(', ') + '.');
+      const [, name, arg = ''] = match;
+      if (['attr', 'regex', 'replace', 'default', 'max'].includes(name) && !arg) throw new Error('The ' + name + ' filter in “' + field.name + '” needs a value, e.g. ' + name + ':…');
+      let pattern = null;
+      if (name === 'regex' || name === 'replace') {
+        const source = name === 'replace' ? arg.split('=>')[0] : arg;
+        try { pattern = new RegExp(source, 'i'); } catch { throw new Error('Invalid pattern in “' + field.name + '”.'); }
+      }
+      return { name, arg, pattern };
+    });
+    return { css: css.trim() || ':scope', filters };
+  }
+
+  function toNumber(value) {
+    const match = /-?\d[\d.,\s\u00a0\u202f']*/.exec(value);
+    if (!match) return '';
+    let digits = match[0].replace(/[\s\u00a0\u202f']/g, '').replace(/[.,]$/, '');
+    const comma = digits.lastIndexOf(',');
+    const dot = digits.lastIndexOf('.');
+    // The separator that comes last is the decimal one ("1.234,56" and "1,234.56"),
+    // unless it is followed by exactly three digits and is the only kind ("1,234").
+    const decimal = comma > dot ? ',' : '.';
+    const last = Math.max(comma, dot);
+    const onlyKind = comma < 0 || dot < 0;
+    if (last >= 0 && onlyKind && digits.length - last - 1 === 3 && digits.split(decimal).length >= 2 && !/^-?0[.,]/.test(digits)) digits = digits.split(decimal).join('');
+    else digits = digits.split(decimal === ',' ? '.' : ',').join('').replace(',', '.');
+    const number = Number(digits);
+    return Number.isFinite(number) ? String(number) : '';
+  }
+
+  function toDate(value) {
+    value = clean(value);
+    if (!value) return '';
+    if (/^\d{4}-\d{2}-\d{2}/.test(value)) return value.slice(0, 10);
+    const time = Date.parse(value.replace(/(\d)(st|nd|rd|th)\b/g, '$1'));
+    if (Number.isNaN(time)) return '';
+    const date = new Date(time);
+    return [date.getFullYear(), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')].join('-');
+  }
+
+  function applyFilters(value, filters, base) {
+    for (const { name, arg, pattern } of filters) {
+      if (name === 'attr' || name === 'count') continue;
+      if (name === 'default') { if (!value) value = arg; continue; }
+      if (!value) continue;
+      if (name === 'regex') { const m = pattern.exec(value); value = m ? clean(m[1] ?? m[0]) : ''; }
+      else if (name === 'replace') value = clean(value.replace(new RegExp(pattern.source, 'gi'), arg.split('=>').slice(1).join('=>')));
+      else if (name === 'number') value = toNumber(value);
+      else if (name === 'date') value = toDate(value);
+      else if (name === 'lower') value = value.toLowerCase();
+      else if (name === 'upper') value = value.toUpperCase();
+      else if (name === 'url') value = url(value, base);
+      else if (name === 'trim') value = clean(value);
+      else if (name === 'max') value = value.slice(0, Math.max(0, parseInt(arg, 10) || 0));
+    }
+    return value;
+  }
+
+  function fieldValue(root, field, base) {
+    const { css, filters } = field.parsed || parseField(field);
+    const nodes = select(root, css);
+    if (filters.some(f => f.name === 'count')) return applyFilters(String(nodes.length), filters, base);
+    const attribute = filters.find(f => f.name === 'attr')?.arg;
+    const dated = filters.some(f => f.name === 'date');
+    const selected = field.multiple ? nodes : nodes.slice(0, 1);
+    let values = selected.map(node => {
+      let value;
+      if (attribute) value = clean(node.getAttribute?.(attribute));
+      else if (dated && node.getAttribute?.('datetime')) value = node.getAttribute('datetime');
+      else if (field.kind === 'link') value = linkURL(node, base);
+      else if (field.kind === 'image') value = imageURL(node, base);
+      else if (field.kind === 'attribute') value = clean(node.getAttribute?.(clean(field.attribute)));
+      else value = text(node);
+      return applyFilters(String(value ?? '').slice(0, CELL_LIMIT), filters.filter(f => f.name !== 'default'), base);
+    }).filter(Boolean);
+    if (field.multiple) values = [...new Set(values)];
+    return applyFilters(values.join(' | ').slice(0, CELL_LIMIT), filters.filter(f => f.name === 'default'), base);
+  }
+
   // ---- Public API ----------------------------------------------------------
 
   const api = {
@@ -529,7 +619,7 @@
         checked: Math.min(roots.length, 50),
         fields: (config.fields || []).map(field => {
           let matched = 0;
-          try { matched = roots.slice(0, 50).filter(root => select(root, field.selector).length > 0).length; } catch { matched = 0; }
+          try { const { css } = parseField(field); matched = roots.slice(0, 50).filter(root => select(root, css).length > 0).length; } catch { matched = 0; }
           return { name: field.name, matched };
         })
       };
@@ -567,23 +657,15 @@
       try { roots = [...rootNode.querySelectorAll(rowSelector)]; }
       catch { throw new Error('The repeated-item selector is invalid. Check it in Columns.'); }
       if (!roots.length && rowSelector === 'body') roots = [rootNode];
-      for (const field of config.fields) {
-        if (field.selector && field.selector !== ':scope' && !validSelector(field.selector)) throw new Error('Invalid selector for “' + field.name + '”.');
+      const fields = config.fields.map(field => {
+        const parsed = parseField(field);
+        if (parsed.css !== ':scope' && !validSelector(parsed.css)) throw new Error('Invalid selector for “' + field.name + '”.');
         if (field.kind === 'attribute' && !clean(field.attribute)) throw new Error('Enter an attribute name for “' + field.name + '”.');
-      }
+        return { ...field, parsed };
+      });
       const rows = [];
       for (const root of roots.slice(0, ROW_LIMIT)) {
-        const row = config.fields.map(field => {
-          const nodes = select(root, field.selector);
-          const selected = field.multiple ? nodes : nodes.slice(0, 1);
-          const values = selected.map(node => {
-            if (field.kind === 'link') return linkURL(node, base);
-            if (field.kind === 'image') return imageURL(node, base);
-            if (field.kind === 'attribute') return clean(node.getAttribute?.(clean(field.attribute))).slice(0, CELL_LIMIT);
-            return text(node);
-          }).filter(Boolean);
-          return (field.multiple ? [...new Set(values)] : values).join(' | ').slice(0, CELL_LIMIT);
-        });
+        const row = fields.map(field => fieldValue(root, field, base));
         // Rows where every column is empty are layout spacers, not data.
         if (row.some(Boolean)) rows.push(row);
       }

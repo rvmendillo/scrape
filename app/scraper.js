@@ -463,7 +463,7 @@
   function challenged(doc) {
     if (doc.querySelector('#challenge-form,#cf-challenge-running,.cf-turnstile,.g-recaptcha,.h-captcha,iframe[src*="captcha" i],form[action*="captcha" i]')) return true;
     const sample = (clean(doc.title) + ' ' + text(doc.body).slice(0, 2000)).toLowerCase();
-    return /unusual traffic|verify (?:you are|you're) (?:a )?human|are you a robot|checking your browser|just a moment\.\.\.|access denied|attention required/.test(sample);
+    return /unusual traffic|verify (?:you are|you're) (?:a )?human|are you a robot|checking your browser|just a moment\.\.\.|access denied|attention required|having trouble accessing google|sliderchallenge|captcha_id|"location":"\/captcha\//.test(sample);
   }
 
   // ---- Public API ----------------------------------------------------------

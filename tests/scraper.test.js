@@ -376,6 +376,42 @@ test('publicProfile keeps the privacy allowlist and redaction', async () => {
   await page.close();
 });
 
+// ---- 3.3 additions -------------------------------------------------------------
+
+test('bot-check pages raise a clear error; empty normal pages do not', async () => {
+  const page = await open('<p>x</p>');
+  const config = { rowSelector: '.r', fields: [field('A', ':scope')] };
+  const checks = [
+    '<title>Just a moment...</title><div id="challenge-form"></div>',
+    '<body>Our systems have detected unusual traffic from your computer network.</body>',
+    '<div class="g-recaptcha"></div>'];
+  for (const html of checks) await assert.rejects(extractHTML(page, html, 'https://a.example/', config), /bot check or CAPTCHA/);
+  assert.deepEqual((await extractHTML(page, '<p>No results</p>', 'https://a.example/', config)).rows, []);
+  // Content wins over a stray marker: rows found means no error.
+  assert.equal((await extractHTML(page, '<div class="r">ok</div><div class="g-recaptcha"></div>', 'https://a.example/', config)).rows.length, 1);
+  await page.close();
+});
+
+test('suggest(): schema.org items beat a longer unmarked list', async () => {
+  const page = await open(`<ul class="links">${Array.from({ length: 8 }, (_, i) => `<li class="l"><a href="/t/${i}">Topic number ${i} here</a> <span class="c">${i} posts</span></li>`).join('')}</ul>
+    <div>${[1, 2, 3, 4].map(i => `<div class="p" itemscope itemtype="https://schema.org/Product"><a href="/p/${i}"><span itemprop="name">Thing ${i}</span></a> <span itemprop="price">$${i}.00</span></div>`).join('')}</div>`);
+  assert.equal((await run(page, () => ReyScrape.suggest())).rowSelector, 'div.p');
+  await page.close();
+});
+
+test('picking: touch outlines the element under the finger', async () => {
+  const browserContext = await browser.newContext({ hasTouch: true });
+  const page = await browserContext.newPage();
+  await page.goto(SAMPLE('catalog.html'));
+  await page.addScriptTag({ content: ENGINE });
+  await run(page, () => { window.webkit = { messageHandlers: { picked: { postMessage() {} } } }; ReyScrape.setPicking(true, ''); });
+  await page.dispatchEvent('article.product:nth-of-type(3) .price', 'touchstart', { touches: [] });
+  assert.match(await run(page, () => document.querySelectorAll('.price')[2].style.outline), /solid/);
+  await run(page, () => ReyScrape.setPicking(false, ''));
+  assert.equal(await run(page, () => document.querySelectorAll('.price')[2].style.outline), '');
+  await browserContext.close();
+});
+
 // ---- Cases found on real pages ---------------------------------------------------
 
 test('table(): two-level headers, rowspan, footnote markers, title link column', async () => {

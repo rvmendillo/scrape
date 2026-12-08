@@ -299,9 +299,11 @@
         const rich = sample.reduce((sum, item) => sum + richness(item), 0) / sample.length;
         if (!rich) continue;
         const noisy = parent.closest(NOISE) ? 0.25 : 1;
+        // Items the site itself marks up as schema.org things are the content.
+        const marked = sample.every(item => item.matches('[itemscope][itemtype]')) ? 1.5 : 1;
         // Wrappers around single children add little: prefer the items themselves.
         const structure = sample.every(item => item.children.length === 0) ? 0.6 : 1;
-        groups.push({ parent, key, items, score: Math.log2(items.length + 1) * rich * noisy * structure });
+        groups.push({ parent, key, items, score: Math.log2(items.length + 1) * rich * noisy * structure * marked });
       }
     }
     return groups.sort((a, b) => b.score - a.score);
@@ -458,6 +460,12 @@
     return '';
   }
 
+  function challenged(doc) {
+    if (doc.querySelector('#challenge-form,#cf-challenge-running,.cf-turnstile,.g-recaptcha,.h-captcha,iframe[src*="captcha" i],form[action*="captcha" i]')) return true;
+    const sample = (clean(doc.title) + ' ' + text(doc.body).slice(0, 2000)).toLowerCase();
+    return /unusual traffic|verify (?:you are|you're) (?:a )?human|are you a robot|checking your browser|just a moment\.\.\.|access denied|attention required/.test(sample);
+  }
+
   // ---- Public API ----------------------------------------------------------
 
   const api = {
@@ -543,6 +551,9 @@
       const baseHref = doc.querySelector('base[href]')?.getAttribute('href');
       const base = (baseHref && url(baseHref, source)) || source || document.baseURI;
       const result = api.extract(config, doc, base);
+      // A 200 page can still be a bot check. Say so instead of returning
+      // nothing; ReyScrape does not try to get past it.
+      if (!result.rows.length && challenged(doc)) throw new Error('This page is a bot check or CAPTCHA, not content. ReyScrape will not bypass it; open the site in the browser tab instead.');
       return { ...result, nextURL: nextLink(doc, config || {}, source || base) };
     },
     extract(config, rootNode = document, base = document.baseURI) {
@@ -587,6 +598,15 @@
     previousOutline = highlighted.style.outline;
     highlighted.style.outline = '3px solid #6958ee';
   }, true);
+  // Touch screens send no hover: outline what the finger is on.
+  document.addEventListener('touchstart', event => {
+    const target = event.target instanceof Element ? event.target : event.target?.parentElement;
+    if (!picking || !target) return;
+    clearHighlight();
+    highlighted = target;
+    previousOutline = highlighted.style.outline;
+    highlighted.style.outline = '3px solid #6958ee';
+  }, { capture: true, passive: true });
   document.addEventListener('click', event => {
     if (!picking || !(event.target instanceof Element)) return;
     event.preventDefault();

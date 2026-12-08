@@ -81,7 +81,7 @@ allowlist (no contact details, location, family or sensitive attributes).
 npm test
 ```
 
-Runs 34 tests in headless Chromium via Playwright: the native API contract,
+Runs 36 tests in headless Chromium via Playwright: the native API contract,
 the bundled samples, 3.2 recipe compatibility (rows run through both engines),
 inert parsing, images, links, pagination and multi-page crawls, tables,
 detection on noisy pages, the visual picker, validation messages, limits and

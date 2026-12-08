@@ -344,7 +344,7 @@
     return /^H[1-6]$/.test(element.tagName) ? 'Name' : 'Text';
   }
 
-  function suggestFields(items) {
+  function suggestFields(items, maxFields = 10) {
     const sample = items.slice(0, 12);
     const first = sample[0];
     const stats = new Map();
@@ -400,7 +400,7 @@
     let link = false;
     let image = false;
     for (const entry of candidates.sort((a, b) => a.order - b.order)) {
-      if (fields.length >= 10) break;
+      if (fields.length >= maxFields) break;
       if (entry.kind === 'link') { if (link) continue; link = true; }
       if (entry.kind === 'image') { if (image) continue; image = true; }
       const multiple = entry.kind === 'text' && entry.total / entry.items >= 1.5;
@@ -633,6 +633,40 @@
         throw new Error('No clear repeated list found. Use Pick a column.');
       }
       return { rowSelector: groupSelector(group), fields: suggestFields(group.items) };
+    },
+    // Compact description of the page for the on-device model: the main
+    // repeated lists, each with candidate columns and a few sample values.
+    // The model only chooses among these; extraction stays deterministic.
+    aiContext() {
+      const lists = [];
+      const table = bestTable();
+      if (table && ownRows(table).filter(row => row.querySelector(':scope > td')).length >= 2) {
+        try { lists.push({ ...describeTable(table), owner: table }); } catch { /* not a usable table */ }
+      }
+      for (const group of repeatedGroups(document)) {
+        if (lists.length >= 4) break;
+        if (group.items.length < 2) continue;
+        // Skip lists nested inside an accepted list's items (tags inside cards).
+        if (lists.some(list => list.owner && (list.owner.contains(group.parent) || group.parent.contains(list.owner)))) continue;
+        lists.push({ rowSelector: groupSelector(group), fields: suggestFields(group.items, 16), owner: group.parent });
+      }
+      return {
+        title: clean(document.title).slice(0, 200),
+        url: location.href,
+        lists: lists.map(list => {
+          let sample = { rows: [], matchedRows: 0 };
+          try { sample = api.extract({ rowSelector: list.rowSelector, fields: list.fields.map((f, i) => ({ ...f, name: 'c' + i })) }); } catch { /* keep empty samples */ }
+          return {
+            rowSelector: list.rowSelector,
+            count: sample.matchedRows,
+            fields: list.fields.map((field, i) => ({ ...field, samples: sample.rows.slice(0, 3).map(row => row[i].slice(0, 80)).filter(Boolean) }))
+          };
+        })
+      };
+    },
+    // Visible page text for reading pages without repeated structure.
+    aiPageText(limit = 6000) {
+      return (clean(document.title) + '\n' + text(document.body)).slice(0, limit);
     },
     extractHTML(html, source, config) {
       // DOMParser documents have no browsing context: scripts never run and

@@ -439,6 +439,30 @@ test('filters: bad names and patterns give clear errors; old selectors unchanged
   await page.close();
 });
 
+test('aiContext(): lists with candidate columns and samples, nested lists skipped', async () => {
+  const page = await open('', { url: SAMPLE('quotes.html') });
+  const context = await run(page, () => ReyScrape.aiContext());
+  assert.equal(context.title, 'A few good words');
+  assert.equal(context.lists[0].rowSelector, 'article.quote');
+  assert.equal(context.lists[0].count, 5);
+  assert.deepEqual(context.lists[0].fields.map(f => f.name), ['Text', 'Author', 'Tags']);
+  assert.deepEqual(context.lists[0].fields[1].samples, ['Mira Santos', 'Leo Cruz', 'Ada Reyes']);
+  assert.ok(!context.lists.some(list => /tag/.test(list.rowSelector)), 'tags inside quotes are not a separate list');
+  assert.ok(JSON.stringify(context).length < 6000);
+  await page.close();
+});
+
+test('aiContext() includes the data table; aiPageText() is bounded visible text', async () => {
+  const page = await open('', { url: SAMPLE('table.html') });
+  const context = await run(page, () => ReyScrape.aiContext());
+  assert.deepEqual(context.lists[0].fields.map(f => f.name), ['Workshop', 'Day', 'Time', 'Seats']);
+  assert.deepEqual(context.lists[0].fields[0].samples, ['Creative coding', 'Piano patterns', 'Paper & collage']);
+  const textValue = await run(page, () => ReyScrape.aiPageText(120));
+  assert.ok(textValue.startsWith('Workshop schedule\nMake something this week.'));
+  assert.ok(textValue.length <= 120 && !textValue.includes('{'));
+  await page.close();
+});
+
 // ---- Cases found on real pages ---------------------------------------------------
 
 test('table(): two-level headers, rowspan, footnote markers, title link column', async () => {
